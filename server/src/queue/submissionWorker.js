@@ -54,6 +54,9 @@ const worker = new Worker(
           { $set: { solvedAfterHint: true } }
         );
         console.log(`💡 Marked previous hint requests for problem ${submission.problemId} and user ${submission.userId} as solvedAfterHint = true`);
+
+        const { updateUserStatsOnAC } = require('../controllers/analyticsController');
+        await updateUserStatsOnAC(submission.userId, submission.problemId);
       }
 
       console.log(`✅ Submission ${submissionId} resolved with verdict: ${result.verdict}`);

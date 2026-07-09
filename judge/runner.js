@@ -5,6 +5,22 @@ const { spawn, execSync, exec } = require('child_process');
 // Helper to generate unique folder suffix
 const getUniqueId = () => Math.random().toString(36).substring(2, 15);
 
+const NETWORK_ERROR_PATTERNS = [
+  /temporary failure in name resolution/i,
+  /getaddrinfo eai_again/i,
+  /getaddrinfo enotfound/i,
+  /network is unreachable/i,
+  /connection refused/i,
+  /could not resolve host/i,
+  /enetunreach/i,
+  /econnrefused/i,
+  /ehostunreach/i,
+  /socket\.gaierror/i,
+  /urllib\.error\.urlerror/i,
+  /connectionerror/i,
+  /fetch failed/i
+];
+
 // Helper to run a process with a strict wall-clock timeout
 const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, tempDir) => {
   return new Promise((resolve) => {
@@ -85,9 +101,16 @@ const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, tem
           }
         }
 
-        if (isOom || exitCode === 137) {
+        const combinedOutput = (stdout || '') + '\n' + (stderr || '');
+        const hasNetworkError = NETWORK_ERROR_PATTERNS.some(p => p.test(combinedOutput));
+        const wasOom = isOom || (exitCode === 137 && !killedByTimeout);
+
+        if (wasOom) {
           // OOM killed by cgroup
           resolve({ status: 'MLE', stdout, stderr, runtimeMs });
+        } else if (hasNetworkError) {
+          // Network connection error during execution
+          resolve({ status: 'RE', stdout, stderr: stderr || 'Network isolation violation: outbound connections are blocked', runtimeMs });
         } else if (exitCode !== 0) {
           // Non-zero exit code (RE)
           resolve({ status: 'RE', stdout, stderr: stderr || `Exit code ${exitCode}`, runtimeMs });

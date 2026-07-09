@@ -11,6 +11,10 @@ const hintRequestSchema = new mongoose.Schema({
     ref: 'Problem',
     required: true
   },
+  cfKey: {
+    type: String,
+    default: null
+  },
   hintLevel: {
     type: Number,
     required: true,

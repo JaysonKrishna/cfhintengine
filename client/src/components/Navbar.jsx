@@ -21,6 +21,7 @@ export default function Navbar() {
           {isAuthenticated ? (
             <>
               <Link to="/problems" className="nav-link">Problems</Link>
+              <Link to="/dashboard" className="nav-link">Dashboard</Link>
               <div className="user-section">
                 <span className="user-name">👤 {user?.username}</span>
                 <button 

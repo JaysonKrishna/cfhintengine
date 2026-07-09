@@ -11,18 +11,38 @@ Level 4 (Pseudocode Skeleton): Provide step-by-step logic structure or pseudocod
 
 Always respond in a helpful, coaching tone. Keep your hint concise and direct.`;
 
-const generateHint = async (problem, hintLevel, code, language, retryCount = 0) => {
+const EDITORIAL_INSTRUCTION = `
+You have access to the editorial solution approach below.
+Use it ONLY to understand the intended algorithm so your hint is accurate and targeted.
+NEVER reveal, quote, repeat, or paraphrase the editorial content in your response.
+Do not mention that an editorial exists.
+
+[EDITORIAL CONTEXT]
+{EDITORIAL}
+[/EDITORIAL CONTEXT]`;
+
+
+const generateHint = async (problem, hintLevel, code, language, editorial = null, retryCount = 0) => {
+  // Build the editorial-aware system prompt if editorial context is available
+  const systemPrompt = editorial
+    ? SYSTEM_PROMPT + EDITORIAL_INSTRUCTION.replace('{EDITORIAL}', editorial.substring(0, 4000))
+    : SYSTEM_PROMPT;
+
   const userPrompt = `
-Problem: ${problem.title}
-Difficulty: ${problem.difficulty}
-Statement: ${problem.statement}
-Constraints: Time Limit: ${problem.constraints.timeLimitMs}ms, Memory Limit: ${problem.constraints.memoryLimitMb}MB
+Problem: ${problem.title || problem.name}
+Difficulty: ${problem.difficulty || 'Unknown'}
+${
+  problem.statement
+    ? `Statement: ${problem.statement}`
+    : `Topic Tags: ${(problem.tags || []).join(', ')}\n(Full statement visible on Codeforces. Generate hints based on problem name, tags, and user code.)`
+}
+Constraints: Time Limit: ${problem.constraints?.timeLimitMs ?? 2000}ms, Memory Limit: ${problem.constraints?.memoryLimitMb ?? 256}MB
 Requested Hint Level: Level ${hintLevel}
 
 ${hintLevel >= 3 ? `User Code Snapshot (in ${language}):\n\`\`\`${language}\n${code}\n\`\`\`` : ''}
 `;
 
-  if (env.ANTHROPIC_API_KEY === 'mock_api_key_for_development') {
+  if (env.GEMINI_API_KEY === 'mock_api_key_for_development') {
     // Check if user code is asking to trigger a mock leakage
     if (code && code.includes('// TEST_GUARDRAIL_LEAKAGE') && retryCount === 0) {
       return `Here is the solution to your problem:
@@ -51,38 +71,33 @@ int main() {
     }
   }
 
-  // Real Anthropic API call using native fetch (Node 18+)
-  const response = await fetch('https://api.anthropic.com/v1/messages', {
+  // Real Google Gemini API call
+  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`, {
     method: 'POST',
     headers: {
-      'x-api-key': env.ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
       'content-type': 'application/json'
     },
     body: JSON.stringify({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 1024,
-      system: SYSTEM_PROMPT,
-      messages: [
-        {
-          role: 'user',
-          content: userPrompt
-        }
-      ]
+      contents: [{ parts: [{ text: userPrompt }] }],
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      generationConfig: {
+        maxOutputTokens: 1024,
+        temperature: 0.2
+      }
     })
   });
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Anthropic API request failed with status ${response.status}: ${errorText}`);
+    throw new Error(`Gemini API request failed with status ${response.status}: ${errorText}`);
   }
 
   const data = await response.json();
-  if (data.content && data.content.length > 0) {
-    return data.content[0].text.trim();
+  if (data.candidates && data.candidates.length > 0 && data.candidates[0].content?.parts?.length > 0) {
+    return data.candidates[0].content.parts[0].text.trim();
   }
   
-  throw new Error('Anthropic API returned an empty response.');
+  throw new Error('Gemini API returned an empty response.');
 };
 
 module.exports = { generateHint };

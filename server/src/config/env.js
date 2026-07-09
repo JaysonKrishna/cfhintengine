@@ -10,7 +10,7 @@ const envSchema = z.object({
   MONGO_URI: z.string().url(),
   JWT_SECRET: z.string().min(8),
   REDIS_URL: z.string().url(),
-  ANTHROPIC_API_KEY: z.string().min(1),
+  GEMINI_API_KEY: z.string().min(1),
   JUDGE_TIMEOUT_MS: z.coerce.number().default(5000),
   JUDGE_MEMORY_LIMIT_MB: z.coerce.number().default(256),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development')

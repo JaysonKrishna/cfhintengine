@@ -1,5 +1,6 @@
 const Problem = require('../models/Problem');
 const HintRequest = require('../models/HintRequest');
+const GuardrailViolation = require('../models/GuardrailViolation');
 const { generateHint } = require('../services/hintEngine');
 const { validateHint } = require('../services/guardrail');
 
@@ -60,9 +61,24 @@ exports.requestNewHint = async (req, res, next) => {
     // Retry loop for guardrail validation
     while (retryCount < 3 && !isValid) {
       hintText = await generateHint(problem, targetLevel, code || '', language || '', retryCount);
-      isValid = await validateHint(hintText);
+      const validation = await validateHint(hintText);
+      isValid = validation.isValid;
       
       if (!isValid) {
+        // Log the violation
+        try {
+          const violation = new GuardrailViolation({
+            userId,
+            problemId,
+            hintLevel: targetLevel,
+            blockedText: hintText,
+            reason: validation.reason
+          });
+          await violation.save();
+        } catch (dbErr) {
+          console.error('❌ Failed to save guardrail violation:', dbErr);
+        }
+
         retryCount++;
         console.warn(`⚠️ Hint generation failed guardrail checks. Attempt ${retryCount}/3 failed. Retrying...`);
       }

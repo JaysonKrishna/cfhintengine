@@ -5,6 +5,8 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import ProblemList from './pages/ProblemList';
 import ProblemDetail from './pages/ProblemDetail';
+import CFProblemDetail from './pages/CFProblemDetail';
+import Dashboard from './pages/Dashboard';
 import { useAuthStore } from './store/authStore';
 import './App.css';
 
@@ -31,10 +33,26 @@ function App() {
             } 
           />
           <Route 
+            path="/problems/cf/:contestId/:index" 
+            element={
+              <ProtectedRoute>
+                <CFProblemDetail />
+              </ProtectedRoute>
+            } 
+          />
+          <Route 
             path="/problems/:id" 
             element={
               <ProtectedRoute>
                 <ProblemDetail />
+              </ProtectedRoute>
+            } 
+          />
+          <Route 
+            path="/dashboard" 
+            element={
+              <ProtectedRoute>
+                <Dashboard />
               </ProtectedRoute>
             } 
           />

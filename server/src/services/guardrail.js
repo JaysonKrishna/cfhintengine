@@ -23,7 +23,7 @@ If the hint does NOT contain code leaks (only text, math, or abstract pseudocode
 Respond ONLY with either 'YES' or 'NO' (no explanation, no extra text).`;
 
 const runLLMJudge = async (hintText) => {
-  if (env.ANTHROPIC_API_KEY === 'mock_api_key_for_development') {
+  if (env.GEMINI_API_KEY === 'mock_api_key_for_development') {
     // In dev mock mode, check if regex matches or if the text contains code fences with known languages
     const hasBackticks = hintText.includes('```');
     const hasCodeSignatures = CODE_PATTERNS.some(pattern => pattern.test(hintText));
@@ -31,36 +31,34 @@ const runLLMJudge = async (hintText) => {
   }
 
   try {
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GEMINI_API_KEY}`, {
       method: 'POST',
       headers: {
-        'x-api-key': env.ANTHROPIC_API_KEY,
-        'anthropic-version': '2023-06-01',
         'content-type': 'application/json'
       },
       body: JSON.stringify({
-        model: 'claude-3-5-sonnet-20241022',
-        max_tokens: 10,
-        system: JUDGE_SYSTEM_PROMPT,
-        messages: [
-          {
-            role: 'user',
-            content: `Evaluate this hint:\n\n${hintText}`
-          }
-        ]
+        contents: [{ parts: [{ text: `Evaluate this hint:\n\n${hintText}` }] }],
+        systemInstruction: { parts: [{ text: JUDGE_SYSTEM_PROMPT }] },
+        generationConfig: {
+          maxOutputTokens: 10,
+          temperature: 0.0
+        }
       })
     });
 
     if (!response.ok) {
-      console.error('❌ LLM Judge API error:', response.status);
+      console.error('❌ Gemini LLM Judge API error:', response.status);
       return 'NO'; // Fallback to safe if judge is down, relying on regex check
     }
 
     const data = await response.json();
-    const verdict = data.content?.[0]?.text?.trim().toUpperCase();
-    return verdict === 'YES' ? 'YES' : 'NO';
+    if (data.candidates && data.candidates.length > 0 && data.candidates[0].content?.parts?.length > 0) {
+      const verdict = data.candidates[0].content.parts[0].text.trim().toUpperCase();
+      return verdict === 'YES' ? 'YES' : 'NO';
+    }
+    return 'NO';
   } catch (error) {
-    console.error('❌ Failed to run LLM Judge:', error);
+    console.error('❌ Failed to run Gemini LLM Judge:', error);
     return 'NO'; // Fallback
   }
 };
@@ -70,17 +68,17 @@ const validateHint = async (hintText) => {
   const failedRegex = CODE_PATTERNS.some(pattern => pattern.test(hintText));
   if (failedRegex) {
     console.warn('⚠️ Guardrail: Regex check flagged code leakage!');
-    return false;
+    return { isValid: false, reason: 'REGEX' };
   }
 
   // Pass 2: LLM-as-a-Judge
   const judgeVerdict = await runLLMJudge(hintText);
   if (judgeVerdict === 'YES') {
-    console.warn('⚠️ Guardrail: LLM Judge check flagged code leakage!');
-    return false;
+    console.warn('⚠️ Guardrail: Gemini LLM Judge check flagged code leakage!');
+    return { isValid: false, reason: 'LLM_JUDGE' };
   }
 
-  return true;
+  return { isValid: true, reason: null };
 };
 
 module.exports = { validateHint };
