@@ -1,7 +1,5 @@
 import { create } from 'zustand';
-import axios from 'axios';
-
-const API_URL = 'http://localhost:5050/api';
+import api from '../services/api';
 
 export const useAuthStore = create((set) => ({
   user: JSON.parse(localStorage.getItem('user')) || null,
@@ -13,7 +11,7 @@ export const useAuthStore = create((set) => ({
   login: async (email, password) => {
     set({ loading: true, error: null });
     try {
-      const response = await axios.post(`${API_URL}/auth/login`, { email, password });
+      const response = await api.post('/auth/login', { email, password });
       const { token, user } = response.data;
       
       localStorage.setItem('token', token);
@@ -31,7 +29,7 @@ export const useAuthStore = create((set) => ({
   register: async (username, email, password) => {
     set({ loading: true, error: null });
     try {
-      const response = await axios.post(`${API_URL}/auth/register`, { username, email, password });
+      const response = await api.post('/auth/register', { username, email, password });
       const { token, user } = response.data;
       
       localStorage.setItem('token', token);

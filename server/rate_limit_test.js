@@ -49,7 +49,7 @@ const run = async () => {
     const res3 = await fetch(`http://localhost:5050/api/problems/${problemId}/hints`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({})
+      body: JSON.stringify({ code: '// minor change to trigger progression', language: 'cpp' })
     });
     const elapsed = Math.round((Date.now() - t0) / 1000);
     console.log(`✅ Hint 2 Response: Status ${res3.status}, Elapsed: ${elapsed} seconds`);

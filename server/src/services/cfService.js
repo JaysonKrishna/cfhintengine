@@ -103,21 +103,22 @@ const fetchAllProblems = async (redis) => {
  * @param {number} opts.limit
  */
 const filterAndPaginate = (problems, opts = {}) => {
-  const {
-    search = '',
-    tags = '',
-    difficulty = '',
-    minRating,
-    maxRating,
-    page = 1,
-    limit = 50
-  } = opts;
+  const search = opts.search && opts.search !== 'undefined' && opts.search !== 'null' ? opts.search : '';
+  const tags = opts.tags && opts.tags !== 'undefined' && opts.tags !== 'null' ? opts.tags : '';
+  const difficulty = opts.difficulty && opts.difficulty !== 'undefined' && opts.difficulty !== 'null' ? opts.difficulty : '';
+  const minRating = opts.minRating && opts.minRating !== 'undefined' && opts.minRating !== 'null' ? opts.minRating : null;
+  const maxRating = opts.maxRating && opts.maxRating !== 'undefined' && opts.maxRating !== 'null' ? opts.maxRating : null;
+  const page = opts.page || 1;
+  const limit = opts.limit || 50;
 
   let filtered = problems;
 
   if (search) {
-    const lc = search.toLowerCase();
-    filtered = filtered.filter((p) => p.name.toLowerCase().includes(lc));
+    const lc = search.toLowerCase().trim();
+    filtered = filtered.filter((p) => {
+      const problemIdStr = `${p.contestId}${p.index}`.toLowerCase();
+      return p.name.toLowerCase().includes(lc) || problemIdStr.includes(lc);
+    });
   }
 
   if (tags) {

@@ -90,6 +90,14 @@ exports.requestCFHint = async (req, res, next) => {
       return res.status(400).json({ error: 'All hint levels are already unlocked' });
     }
 
+    if (highestLevel > 0) {
+      const prevHint = existingHints.find(h => h.hintLevel === highestLevel);
+      if (prevHint && (code || '').trim() === (prevHint.userCodeSnapshot || '').trim()) {
+        await clearRateLimit();
+        return res.status(400).json({ error: 'use the previous hint before moving towards the next hint' });
+      }
+    }
+
     const targetLevel = highestLevel + 1;
 
     if (targetLevel >= 3 && (!code || !language)) {

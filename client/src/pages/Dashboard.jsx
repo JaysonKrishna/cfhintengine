@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
+import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
 
 export default function Dashboard() {
@@ -12,9 +12,7 @@ export default function Dashboard() {
   useEffect(() => {
     const fetchAnalytics = async () => {
       try {
-        const res = await axios.get('http://localhost:5050/api/analytics/dashboard', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
+        const res = await api.get('/analytics/dashboard');
         setData(res.data);
       } catch (error) {
         console.error('Error fetching dashboard analytics:', error);

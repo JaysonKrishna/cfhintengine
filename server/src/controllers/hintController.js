@@ -42,6 +42,16 @@ exports.requestNewHint = async (req, res, next) => {
       return res.status(400).json({ error: 'All hint levels are already unlocked' });
     }
 
+    if (highestLevel > 0) {
+      const prevHint = existingHints.find(h => h.hintLevel === highestLevel);
+      if (prevHint && (code || '').trim() === (prevHint.userCodeSnapshot || '').trim()) {
+        if (req.redisClient && req.rateLimitKey) {
+          await req.redisClient.del(req.rateLimitKey);
+        }
+        return res.status(400).json({ error: 'use the previous hint before moving towards the next hint' });
+      }
+    }
+
     const targetLevel = highestLevel + 1;
 
     // Level 3 & 4 require code snapshots for diagnosis

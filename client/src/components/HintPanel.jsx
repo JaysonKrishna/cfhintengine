@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import axios from 'axios';
+import api from '../services/api';
 
 export default function HintPanel({ problemId, code, language, token }) {
   const [hints, setHints] = useState([]);
@@ -35,9 +35,7 @@ export default function HintPanel({ problemId, code, language, token }) {
       setLoading(true);
       setError('');
       try {
-        const res = await axios.get(`http://localhost:5050/api/problems/${problemId}/hints`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
+        const res = await api.get(`/problems/${problemId}/hints`);
         setHints(res.data.hints || []);
       } catch (err) {
         console.error('Error fetching hints:', err);
@@ -74,10 +72,9 @@ export default function HintPanel({ problemId, code, language, token }) {
     setConfirmUnlock(false);
 
     try {
-      const res = await axios.post(
-        `http://localhost:5050/api/problems/${problemId}/hints`,
-        { code, language },
-        { headers: { Authorization: `Bearer ${token}` } }
+      const res = await api.post(
+        `/problems/${problemId}/hints`,
+        { code, language }
       );
       
       setHints(res.data.hints || []);

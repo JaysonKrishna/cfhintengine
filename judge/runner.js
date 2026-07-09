@@ -22,7 +22,7 @@ const NETWORK_ERROR_PATTERNS = [
 ];
 
 // Helper to run a process with a strict wall-clock timeout
-const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, tempDir) => {
+const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, hostTempDir) => {
   return new Promise((resolve) => {
     const startTime = process.hrtime();
     
@@ -36,7 +36,7 @@ const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, tem
       '--cpus', '1.0',    // enforce cpu limit
       '--read-only',
       '--tmpfs', '/tmp:rw,size=16m', // mount writable tmpfs on /tmp
-      '-v', `${tempDir}:/app:ro`,     // mount workspace as read-only
+      '-v', `${hostTempDir}:/app:ro`,     // mount workspace as read-only
       imageName,
       ...cmdArgs
     ];
@@ -59,7 +59,10 @@ const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, tem
         child.kill('SIGKILL');
       } catch (e) {}
 
-      resolve({ status: 'TLE', stdout, stderr, runtimeMs: timeLimitMs });
+      // Wait a short duration to let daemon release locks and child exit
+      setTimeout(() => {
+        resolve({ status: 'TLE', stdout, stderr, runtimeMs: timeLimitMs });
+      }, 500);
     }, timeLimitMs);
 
     // Pipe input to container's stdin
@@ -129,6 +132,11 @@ const execute = async (code, language, testCases, constraints) => {
   // Ensure temp runs directory is in the workspace
   const tempDir = path.join(__dirname, 'temp', uniqueId);
   
+  // Host mapping directory for Docker out of Docker (DooD) environments
+  const hostTempDir = process.env.HOST_JUDGE_TEMP_DIR
+    ? path.join(process.env.HOST_JUDGE_TEMP_DIR, uniqueId)
+    : tempDir;
+  
   await fs.mkdir(tempDir, { recursive: true });
 
   const containersCreated = [];
@@ -155,7 +163,7 @@ const execute = async (code, language, testCases, constraints) => {
           '--network', 'none',
           '--memory', '256m',
           '--cpus', '1.0',
-          '-v', `${tempDir}:/app`,
+          '-v', `${hostTempDir}:/app`,
           imageName,
           'g++', '-O3', '-std=c++17', '/app/solution.cpp', '-o', '/app/solution.out'
         ]);
@@ -208,7 +216,7 @@ const execute = async (code, language, testCases, constraints) => {
         cmdArgs,
         tc.input,
         timeLimit,
-        tempDir
+        hostTempDir
       );
 
       // Check results
@@ -247,6 +255,8 @@ const execute = async (code, language, testCases, constraints) => {
     };
 
   } finally {
+    // Wait a brief moment to ensure all container processes have stopped and released locks
+    await new Promise(r => setTimeout(r, 500));
     // Teardown: cleanup all containers and temporary directories
     for (const container of containersCreated) {
       try {

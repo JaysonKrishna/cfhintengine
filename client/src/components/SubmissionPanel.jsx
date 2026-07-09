@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import axios from 'axios';
+import api from '../services/api';
 
 export default function SubmissionPanel({ problemId, code, language, token }) {
   const [submitting, setSubmitting] = useState(false);
@@ -30,10 +30,9 @@ export default function SubmissionPanel({ problemId, code, language, token }) {
 
     try {
       // 1. Post code to enqueue submission
-      const response = await axios.post(
-        `http://localhost:5050/api/problems/${problemId}/submit`,
-        { code, language },
-        { headers: { Authorization: `Bearer ${token}` } }
+      const response = await api.post(
+        `/problems/${problemId}/submit`,
+        { code, language }
       );
 
       const initialSubmission = response.data.submission;
@@ -55,9 +54,8 @@ export default function SubmissionPanel({ problemId, code, language, token }) {
   const startPolling = (submissionId) => {
     pollIntervalRef.current = setInterval(async () => {
       try {
-        const response = await axios.get(
-          `http://localhost:5050/api/submissions/${submissionId}/status`,
-          { headers: { Authorization: `Bearer ${token}` } }
+        const response = await api.get(
+          `/submissions/${submissionId}/status`
         );
 
         const updatedSubmission = response.data.submission;

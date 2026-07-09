@@ -1,10 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import axios from 'axios';
+import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import CodeEditor from '../components/CodeEditor';
-
-const API = 'http://localhost:5050/api';
 
 const difficultyClass = (d) => {
   const map = { Easy: 'easy', Medium: 'medium', Hard: 'hard', Unrated: 'unrated' };
@@ -27,9 +25,7 @@ export default function CFProblemDetail() {
 
     setLoading(true);
     setErr('');
-    axios.get(`${API}/cf/problems/${contestId}/${index}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    })
+    api.get(`/cf/problems/${contestId}/${index}`)
       .then((res) => {
         setProblem(res.data);
         setDefaultCode('cpp');
@@ -40,7 +36,7 @@ export default function CFProblemDetail() {
 
   const setDefaultCode = (lang) => {
     if (lang === 'cpp') {
-      setCode(`#include <iostream>\nusing namespace std;\n\nint main() {\n    ios_base::sync_with_stdio(false);\n    cin.tie(NULL);\n    // Write your solution\n    return 0;\n}`);
+      setCode(`#include <bits/stdc++.h>\nusing namespace std;\n\n#define fast_io ios::sync_with_stdio(false); cin.tie(nullptr);\n\nint32_t main() {\n    fast_io;\n    //write the solution\n    return 0;\n}`);
     } else if (lang === 'python') {
       setCode(`import sys\ninput = sys.stdin.readline\n\ndef solve():\n    # Write your solution\n    pass\n\nsolve()`);
     } else if (lang === 'javascript') {
@@ -195,23 +191,22 @@ function CFHintPanel({ contestId, index, problem, code, language, token }) {
   const [requesting, setRequesting] = useState(false);
   const [err, setErr] = useState('');
 
-  const hintBase = `${API}/cf/problems/${contestId}/${index}/hints`;
+  const hintPath = `/cf/problems/${contestId}/${index}/hints`;
 
   useEffect(() => {
-    axios.get(hintBase, { headers: { Authorization: `Bearer ${token}` } })
+    api.get(hintPath)
       .then((res) => setHints(res.data.hints || []))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [hintBase, token]);
+  }, [hintPath]);
 
   const requestHint = async () => {
     setRequesting(true);
     setErr('');
     try {
-      const res = await axios.post(
-        hintBase,
-        { code, language },
-        { headers: { Authorization: `Bearer ${token}` } }
+      const res = await api.post(
+        hintPath,
+        { code, language }
       );
       setHints(res.data.hints || []);
     } catch (e) {

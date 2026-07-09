@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import CodeEditor from '../components/CodeEditor';
 import SubmissionPanel from '../components/SubmissionPanel';
@@ -25,9 +25,7 @@ export default function ProblemDetail() {
 
     const fetchProblem = async () => {
       try {
-        const res = await axios.get(`http://localhost:5050/api/problems/${id}`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
+        const res = await api.get(`/problems/${id}`);
         setProblem(res.data);
         setDefaultCode('cpp');
       } catch (err) {
@@ -43,7 +41,7 @@ export default function ProblemDetail() {
 
   const setDefaultCode = (lang) => {
     if (lang === 'cpp') {
-      setCode(`#include <iostream>\nusing namespace std;\n\nint main() {\n    int a, b;\n    if (cin >> a >> b) {\n        // Solve Two Sum or check inputs\n        cout << a + b << endl;\n    }\n    return 0;\n}`);
+      setCode(`#include <bits/stdc++.h>\nusing namespace std;\n\n#define fast_io ios::sync_with_stdio(false); cin.tie(nullptr);\n\nint32_t main() {\n    fast_io;\n    //write the solution\n    return 0;\n}`);
     } else if (lang === 'python') {
       setCode(`# Write your Python solution here\nimport sys\n\ndef main():\n    # Read input values\n    line = sys.stdin.read().split()\n    if len(line) >= 2:\n        a = int(line[0])\n        b = int(line[1])\n        print(a + b)\n\nif __name__ == '__main__':\n    main()`);
     } else if (lang === 'javascript') {

@@ -1,9 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
-
-const API = 'http://localhost:5050/api';
 
 export default function ProblemList() {
   // --- Source toggle: 'local' | 'cf' ---
@@ -42,7 +40,7 @@ export default function ProblemList() {
 
     setLocalLoading(true);
     setLocalErr('');
-    axios.get(`${API}/problems`, { headers: { Authorization: `Bearer ${token}` } })
+    api.get('/problems')
       .then((res) => setLocalProblems(res.data))
       .catch((err) => setLocalErr(err.response?.data?.error || 'Failed to fetch problems'))
       .finally(() => setLocalLoading(false));
@@ -66,7 +64,7 @@ export default function ProblemList() {
       ...(maxRating && { maxRating })
     });
 
-    axios.get(`${API}/cf/problems?${params}`, { headers: { Authorization: `Bearer ${token}` } })
+    api.get(`/cf/problems?${params}`)
       .then((res) => {
         setCfProblems(res.data.problems);
         setCfTotal(res.data.total);
@@ -176,6 +174,8 @@ export default function ProblemList() {
             />
             <input
               type="number"
+              min="800"
+              step="100"
               placeholder="Min rating"
               value={minRating}
               onChange={(e) => setMinRating(e.target.value)}
@@ -185,6 +185,8 @@ export default function ProblemList() {
             />
             <input
               type="number"
+              min="800"
+              step="100"
               placeholder="Max rating"
               value={maxRating}
               onChange={(e) => setMaxRating(e.target.value)}
