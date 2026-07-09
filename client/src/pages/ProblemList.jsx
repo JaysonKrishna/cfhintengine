@@ -86,10 +86,15 @@ export default function ProblemList() {
   // ---------------------------------------------------------------------------
   // Local filter (client-side)
   // ---------------------------------------------------------------------------
-  const filteredLocal = localProblems.filter((prob) => {
+  const filteredLocal = localProblems.filter((prob, idx) => {
+    const lc = search.toLowerCase().trim();
+    const cleanSearch = lc.replace(/^#/, '').replace(/\s+/g, '');
     const matchesSearch =
-      prob.title.toLowerCase().includes(search.toLowerCase()) ||
-      prob.tags.some((t) => t.toLowerCase().includes(search.toLowerCase()));
+      !search ||
+      prob.title.toLowerCase().includes(lc) ||
+      prob.tags.some((t) => t.toLowerCase().includes(lc)) ||
+      (cleanSearch && (idx + 1).toString() === cleanSearch) ||
+      (cleanSearch && prob._id.toString().toLowerCase().includes(cleanSearch));
     const matchesDiff = difficultyFilter ? prob.difficulty === difficultyFilter : true;
     return matchesSearch && matchesDiff;
   });
@@ -142,7 +147,7 @@ export default function ProblemList() {
       <div className="filters-section">
         <input
           type="text"
-          placeholder={source === 'cf' ? 'Search problem name...' : 'Search by title or tag...'}
+          placeholder={source === 'cf' ? 'Search by name or #...' : 'Search by title, tag or #...'}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="search-input"

@@ -115,9 +115,14 @@ const filterAndPaginate = (problems, opts = {}) => {
 
   if (search) {
     const lc = search.toLowerCase().trim();
+    const cleanSearch = lc.replace(/^#/, '').replace(/\s+/g, '');
     filtered = filtered.filter((p) => {
       const problemIdStr = `${p.contestId}${p.index}`.toLowerCase();
-      return p.name.toLowerCase().includes(lc) || problemIdStr.includes(lc);
+      return (
+        p.name.toLowerCase().includes(lc) ||
+        problemIdStr.includes(lc) ||
+        (cleanSearch && problemIdStr.includes(cleanSearch))
+      );
     });
   }
 
