@@ -7,7 +7,7 @@ A comprehensive, production-grade practice platform for Competitive Programming 
 ## 1. System Architecture
 
 ```mermaid
-graph TD
+flowchart TD
     User([User Browser]) -->|React UI / Monaco Editor| ReactFrontend[React Frontend]
     ReactFrontend -->|Submits Code / Requests Hints| ExpressBackend[Express API Gateway]
     
