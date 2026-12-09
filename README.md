@@ -20,8 +20,10 @@ flowchart TD
     DockerSandbox -->|Verdict / Stats / Stdout| SandboxWorker
     SandboxWorker -->|Saves Verdict| MongoDB
     
-    HintService -->|Fetches Prompt & Context| LLM[Google Gemini API]
-    LLM -->|Validates output guardrails| Guardrail[Leakage Guardrail]
+    HintService -->|1. Editorial first| Editorial[Official CF Editorial<br/>via blogEntry.view API]
+    HintService -->|2. Grounded / fallback generation| LLM[Google Gemini API]
+    Editorial --> Guardrail[Leakage Guardrail]
+    LLM --> Guardrail
     Guardrail -->|Delivers Clean Hint| ExpressBackend
 ```
 
@@ -31,21 +33,33 @@ flowchart TD
 
 ### 🌟 Struggle-First AI Coach
 - **Leveled Hint Taxonomy**: Promotes conceptual growth using a 4-level coaching strategy (Approach, Paradigm, Code Diagnostics, Pseudocode Skeleton).
-- **Leakage Guardrails**: Runs validation passes on LLM responses to block raw code leaks.
-- **Anti-Spam Cooldown**: Enforces a strict 3-minute lockout between hints.
+- **Editorial-First Hints**: When the official editorial exists, hints come from it (see below); the LLM generates hints on its own only when no editorial is available.
+- **Leakage Guardrails**: Multi-pass validation (code regex, code-fence block, Level-1 technique-name scope check, Gemini-as-judge) blocks raw code in Levels 1–3; Level 4 pseudocode is still regex-checked for real code.
+- **Anti-Spam Cooldown**: Enforces a strict 3-minute lockout between hints (atomic Redis `SET NX EX`).
+
+### 📘 How a hint is chosen (editorial priority)
+| Situation | Hint source | Badge in UI |
+| :--- | :--- | :--- |
+| Level 1/2 and the editorial has setter-written "Hint N" spoilers | The setter's own hint, verbatim | *From editorial* |
+| Editorial tutorial available | Gemini, constrained to the editorial's intended approach and revealing only what the level allows | *Editorial-grounded AI* |
+| Editorial available but Gemini is down / not configured | Hint derived directly from the editorial text | *From editorial* |
+| No editorial (or it only contains code) | Gemini on its own | *AI-generated* |
+
+Editorials are located through the official Codeforces API (`blogEntry.view`, `recentActions`) or the contest page when it is reachable; users can also paste an editorial link on the problem page (`POST /api/cf/problems/:contestId/:index/editorial`). The parser keeps only **this problem's** section and strips every `<pre>`/`<code>` block, so solution code never reaches the prompt, the database, or the user. The editorial text itself is never sent to the client. Local problems can carry an optional `editorial` / `editorialHints` field and follow the same rules.
 
 ### 🔒 Systems-Heavy Docker Sandbox
 - **Isolation Constraints**: Spawns isolated Docker containers with blocked network access (`--network none`) and read-only filesystems.
 - **Resource Control**: Limits process resources using cgroups (max 256MB RAM and 1.0 CPU).
-- **Teardown Cycle**: Employs delayed process hooks to guarantee 100% container cleanup.
+- **Hardening**: non-root `--user 1000:1000`, `--cap-drop ALL`, `no-new-privileges`, `--pids-limit 64`, `--memory-swap` equal to the memory cap, output-size cap, 15 s compile timeout.
+- **Teardown Cycle**: `finally`-block container/workspace removal per job, plus orphan sweeps on worker start and on SIGINT/SIGTERM.
 
 ### 📊 Performance & Analytics Dashboard
 - Track solve rates, daily active streaks, and average hint dependency index across topics (e.g. Dynamic Programming, Graphs, Math).
 
 ### 🌐 Codeforces Integration
-- Paginated search over 10K+ Codeforces problems.
-- Embedded split-pane Monaco workspace with Codeforces problem statement iframe.
-- AI progressive hints available for live Codeforces problem set.
+- Paginated search over 10K+ Codeforces problems (in-process memo → Redis with 5-minute TTL → CF API, single-flight on cache misses, stale copy if Codeforces is down).
+- Split-pane workspace linking out to the Codeforces statement (CF forbids iframing).
+- Editorial-first progressive hints for the live Codeforces problem set.
 
 ---
 
@@ -97,13 +111,13 @@ cf_hint_engine/
    ```
 
 2. **Configure Environment Variables**:
-   Create a `.env` file in the `server` directory (reference [server/.env.example](file:///Users/jaysonkrishna/cf_hint_engine/server/.env.example)):
+   Create a `.env` file in the `server` directory (reference [server/.env.example](server/.env.example)):
    ```env
    PORT=5050
    MONGO_URI=mongodb://localhost:27017/cf_hint_engine
    REDIS_URL=redis://localhost:6379
    JWT_SECRET=your_super_secret_jwt_key
-   GEMINI_API_KEY=your_gemini_api_token
+   GEMINI_API_KEY=your_gemini_api_token   # or mock_api_key_for_development to run offline
    ```
 
 3. **Build the Sandbox Images**:
@@ -131,7 +145,12 @@ cf_hint_engine/
 
 ## 5. Production & Process Clustering (PM2)
 
-To deploy the backend under PM2 with multi-core clustering:
+`ecosystem.config.js` runs two apps:
+- **`cf-hint-api`** — the stateless Express API in cluster mode (one instance per core, `RUN_WORKER_IN_PROCESS=false`).
+- **`cf-judge-worker`** — a single BullMQ consumer (`worker.js`) with `JUDGE_CONCURRENCY` sandbox slots, so the number of concurrent containers stays fixed no matter how many API instances run.
+
+In development, `npm run dev` runs the worker inside the API process.
+
 ```bash
 # Start backend in cluster mode
 cd server
@@ -162,9 +181,15 @@ docker compose -f docker-compose.prod.yml down
 
 ## 7. Load Testing & Sandbox Verification
 
-To run stress tests simulating concurrent users:
+Unit tests (editorial parser, guardrail, editorial-first hint selection; run offline):
 ```bash
 cd server
-node load_test.js
+npm test
 ```
-The test fires 50 concurrent submissions, grades them asynchronously, audits container leakage, and outputs aggregate stats.
+
+To run stress tests simulating concurrent users (needs the API + worker running and the DB seeded):
+```bash
+cd server
+node load_test.js            # LOAD_TEST_URL / LOAD_TEST_N override the target and count
+```
+The test fires 50 concurrent submissions, grades them asynchronously, polls every 250 ms, audits container leakage, and outputs aggregate stats.

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import api from '../services/api';
+import HintSourceBadge from './HintSourceBadge';
 
 export default function HintPanel({ problemId, code, language, token }) {
   const [hints, setHints] = useState([]);
@@ -166,7 +167,8 @@ export default function HintPanel({ problemId, code, language, token }) {
                 <span style={{ fontWeight: 600, color: isUnlocked ? 'var(--accent)' : 'var(--text-h)', fontSize: '0.95rem' }}>
                   {hl.name}
                 </span>
-                <span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  {isUnlocked && <HintSourceBadge source={unlockedHint.hintSource} />}
                   {isUnlocked ? '✅' : isNext ? '🔓 Next' : '🔒 Locked'}
                 </span>
               </div>

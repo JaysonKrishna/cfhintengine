@@ -7,8 +7,9 @@ const Problem = require('./src/models/Problem');
 const Submission = require('./src/models/Submission');
 const { execSync } = require('child_process');
 
-const CONCURRENT_REQUESTS = 50;
-const BACKEND_URL = 'http://127.0.0.1:5050/api';
+const CONCURRENT_REQUESTS = Number(process.env.LOAD_TEST_N) || 50;
+const POLL_INTERVAL_MS = 250;
+const BACKEND_URL = process.env.LOAD_TEST_URL || 'http://127.0.0.1:5050/api';
 
 const solutionCode = `import sys
 
@@ -107,8 +108,9 @@ const runLoadTest = async () => {
 
     while (pendingIds.size > 0) {
       pollCount++;
-      // Sleep for 1.5 seconds between polling iterations
-      await new Promise(resolve => setTimeout(resolve, 1500));
+      // Poll every 250 ms so the measured wall time is accurate to ~0.25 s
+      // (a coarse interval would round the result up to a multiple of the interval).
+      await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
 
       const checkPromises = Array.from(pendingIds).map(async (subId) => {
         try {
@@ -129,7 +131,7 @@ const runLoadTest = async () => {
       });
 
       await Promise.all(checkPromises);
-      console.log(`⏱️ Polling iteration ${pollCount}: ${pendingIds.size} submissions still pending...`);
+      if (pollCount % 4 === 0) console.log(`⏱️ Polling iteration ${pollCount}: ${pendingIds.size} submissions still pending...`);
 
       // Guardrail timeout: 90 seconds
       if (Date.now() - pollStart > 90000) {
@@ -173,7 +175,7 @@ const runLoadTest = async () => {
     console.log('\n🧹 Auditing Docker sandbox host containers...');
     let leftoverContainersCount = 0;
     try {
-      const output = execSync('docker ps -a --filter "name=cf_run_" --format "{{.Names}}"').toString().trim();
+      const output = execSync('docker ps -a --filter "name=cf_" --format "{{.Names}}"').toString().trim();
       if (output) {
         const list = output.split('\n');
         leftoverContainersCount = list.length;

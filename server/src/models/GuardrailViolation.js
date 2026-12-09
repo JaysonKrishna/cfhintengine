@@ -21,7 +21,7 @@ const guardrailViolationSchema = new mongoose.Schema({
   },
   reason: {
     type: String,
-    enum: ['REGEX', 'LLM_JUDGE'],
+    enum: ['REGEX', 'CODE_FENCE', 'LEVEL_SCOPE', 'LLM_JUDGE'],
     required: true
   },
   timestamp: {

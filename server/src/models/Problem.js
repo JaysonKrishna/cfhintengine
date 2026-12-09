@@ -52,6 +52,18 @@ const problemSchema = new mongoose.Schema({
       default: 256 // 256 MB
     }
   },
+  // Optional official editorial (prose only, no code). When present, hints are derived
+  // from it first; otherwise the LLM generates hints on its own.
+  editorial: {
+    type: String,
+    default: null,
+    select: false
+  },
+  editorialHints: {
+    type: [String],
+    default: [],
+    select: false
+  },
   createdAt: {
     type: Date,
     default: Date.now

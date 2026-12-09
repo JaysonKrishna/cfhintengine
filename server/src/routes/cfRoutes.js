@@ -1,7 +1,8 @@
 const express = require('express');
 const { listCFProblems, getCFProblem, syncCFProblems } = require('../controllers/cfController');
-const { getCFUnlockedHints, requestCFHint } = require('../controllers/cfHintController');
+const { getCFUnlockedHints, requestCFHint, attachCFEditorial } = require('../controllers/cfHintController');
 const { protect } = require('../middleware/authMiddleware');
+const { cfHintRateLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 
@@ -11,8 +12,11 @@ router.get('/problems', protect, listCFProblems);
 // GET /api/cf/problems/:contestId/:index/hints  (must come before the generic detail route)
 router.get('/problems/:contestId/:index/hints', protect, getCFUnlockedHints);
 
-// POST /api/cf/problems/:contestId/:index/hints
-router.post('/problems/:contestId/:index/hints', protect, requestCFHint);
+// POST /api/cf/problems/:contestId/:index/hints  (rate-limited: one unlock per 3 min per problem)
+router.post('/problems/:contestId/:index/hints', protect, cfHintRateLimiter, requestCFHint);
+
+// POST /api/cf/problems/:contestId/:index/editorial  { url: "https://codeforces.com/blog/entry/…" }
+router.post('/problems/:contestId/:index/editorial', protect, attachCFEditorial);
 
 // GET /api/cf/problems/:contestId/:index
 router.get('/problems/:contestId/:index', protect, getCFProblem);

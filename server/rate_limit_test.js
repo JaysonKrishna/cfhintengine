@@ -2,9 +2,14 @@ const mongoose = require('mongoose');
 const connectDB = require('./src/config/db');
 const HintRequest = require('./src/models/HintRequest');
 
-const token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjZhNGY4ZjQ2NWQ0NGUwOTNjMTI2ZjIzZiIsImlhdCI6MTc4MzU5ODkxOCwiZXhwIjoxNzgzNjg1MzE4fQ.yur-jubbZlsr-NRHKeYuGnaXRhLo28bf-jCH5S_x6RI";
-const userId = "6a4f8f465d44e093c126f23f";
-const problemId = "6a4f86f1d25c5a090f4f193b"; // Two Sum
+// Usage: TEST_JWT=<token> TEST_USER_ID=<id> TEST_PROBLEM_ID=<id> node rate_limit_test.js
+const token = process.env.TEST_JWT;
+const userId = process.env.TEST_USER_ID;
+const problemId = process.env.TEST_PROBLEM_ID; // e.g. Two Sum
+if (!token || !userId || !problemId) {
+  console.error('Set TEST_JWT, TEST_USER_ID and TEST_PROBLEM_ID first.');
+  process.exit(1);
+}
 const headers = { 
   'Authorization': `Bearer ${token}`,
   'Content-Type': 'application/json'

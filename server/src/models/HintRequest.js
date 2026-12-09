@@ -32,10 +32,20 @@ const hintRequestSchema = new mongoose.Schema({
     type: Date,
     default: Date.now
   },
+  // Where the hint came from: the problem setter's own editorial hint, an LLM hint grounded
+  // in the editorial, or an LLM hint with no editorial available.
+  hintSource: {
+    type: String,
+    enum: ['editorial', 'editorial-grounded', 'llm', 'fallback'],
+    default: 'llm'
+  },
   solvedAfterHint: {
     type: Boolean,
     default: false
   }
 });
+
+hintRequestSchema.index({ userId: 1, problemId: 1, hintLevel: 1 });
+hintRequestSchema.index({ userId: 1, cfKey: 1, hintLevel: 1 });
 
 module.exports = mongoose.model('HintRequest', hintRequestSchema);

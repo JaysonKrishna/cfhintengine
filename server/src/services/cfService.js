@@ -8,7 +8,8 @@
 
 const CF_API_BASE = 'https://codeforces.com/api';
 const CF_CACHE_KEY = 'cf:problemset:all';
-const CF_CACHE_TTL_SECONDS = 300; // 5 minutes
+const CF_STALE_KEY = 'cf:problemset:stale';   // no TTL: served if the CF API is down
+const CF_CACHE_TTL_SECONDS = 300;             // 5 minutes
 
 /**
  * Maps CF rating → difficulty label used throughout the platform.
@@ -20,53 +21,30 @@ const ratingToDifficulty = (rating) => {
   return 'Hard';
 };
 
-/**
- * Fetch the full CF problemset from the API or Redis cache.
- * Returns normalized problem objects with difficulty added.
- *
- * @param {import('ioredis').Redis} redis
- * @returns {Promise<Array>}
- */
-const fetchAllProblems = async (redis) => {
-  // 1. Try cache first
-  if (redis) {
-    try {
-      const cached = await redis.get(CF_CACHE_KEY);
-      if (cached) {
-        return JSON.parse(cached);
-      }
-    } catch (cacheErr) {
-      console.warn('⚠️ CF cache read failed, falling through to API:', cacheErr.message);
-    }
-  }
+// Process-local layer on top of Redis: avoids re-parsing ~10K problems (several MB of JSON)
+// on every list request. It shares Redis' 5-minute TTL so all PM2 workers stay consistent.
+let memo = { data: null, expiresAt: 0 };
+let inFlight = null;
 
-  // 2. Fetch from CF API
-  const url = `${CF_API_BASE}/problemset.problems`;
-  const res = await fetch(url, {
+const fetchFromCF = async () => {
+  const res = await fetch(`${CF_API_BASE}/problemset.problems`, {
     headers: { 'User-Agent': 'cf-hint-engine/1.0' },
     signal: AbortSignal.timeout(15000)
   });
-
-  if (!res.ok) {
-    throw new Error(`CF API responded with HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`CF API responded with HTTP ${res.status}`);
 
   const data = await res.json();
-
   if (data.status !== 'OK') {
     throw new Error(`CF API returned status: ${data.status} — ${data.comment || 'unknown error'}`);
   }
 
   const { problems, problemStatistics } = data.result;
-
-  // Build a solvedCount lookup from problemStatistics
   const statsMap = new Map();
   for (const stat of problemStatistics) {
     statsMap.set(`${stat.contestId}::${stat.index}`, stat.solvedCount || 0);
   }
 
-  // Normalize
-  const normalized = problems.map((p) => ({
+  return problems.map((p) => ({
     contestId: p.contestId,
     index: p.index,
     name: p.name,
@@ -76,17 +54,70 @@ const fetchAllProblems = async (redis) => {
     difficulty: ratingToDifficulty(p.rating),
     cfUrl: `https://codeforces.com/contest/${p.contestId}/problem/${p.index}`
   }));
+};
 
-  // 3. Store in Redis
+const loadProblems = async (redis) => {
+  // 1. Redis (shared across processes)
   if (redis) {
     try {
-      await redis.set(CF_CACHE_KEY, JSON.stringify(normalized), 'EX', CF_CACHE_TTL_SECONDS);
+      const [cached, ttl] = await Promise.all([redis.get(CF_CACHE_KEY), redis.ttl(CF_CACHE_KEY)]);
+      if (cached) {
+        return { data: JSON.parse(cached), ttlMs: Math.max(ttl, 1) * 1000 };
+      }
     } catch (cacheErr) {
-      console.warn('⚠️ CF cache write failed:', cacheErr.message);
+      console.warn('⚠️ CF cache read failed, falling through to API:', cacheErr.message);
     }
   }
 
-  return normalized;
+  // 2. Codeforces API
+  try {
+    const normalized = await fetchFromCF();
+    if (redis) {
+      const json = JSON.stringify(normalized);
+      try {
+        await redis.multi()
+          .set(CF_CACHE_KEY, json, 'EX', CF_CACHE_TTL_SECONDS)
+          .set(CF_STALE_KEY, json)
+          .exec();
+      } catch (cacheErr) {
+        console.warn('⚠️ CF cache write failed:', cacheErr.message);
+      }
+    }
+    return { data: normalized, ttlMs: CF_CACHE_TTL_SECONDS * 1000 };
+  } catch (apiErr) {
+    // 3. Stale copy, so the list keeps working while Codeforces is down
+    const stale = memo.data || (redis ? JSON.parse((await redis.get(CF_STALE_KEY).catch(() => null)) || 'null') : null);
+    if (stale) {
+      console.warn(`⚠️ CF API unavailable (${apiErr.message}); serving stale problemset.`);
+      return { data: stale, ttlMs: 30 * 1000 };
+    }
+    throw apiErr;
+  }
+};
+
+/**
+ * Fetch the full CF problemset (memory → Redis → CF API → stale copy).
+ * Concurrent cache misses share a single upstream request.
+ *
+ * @param {import('ioredis').Redis} redis
+ * @returns {Promise<Array>}
+ */
+const fetchAllProblems = async (redis) => {
+  if (memo.data && Date.now() < memo.expiresAt) return memo.data;
+  if (!inFlight) {
+    inFlight = loadProblems(redis)
+      .then(({ data, ttlMs }) => {
+        memo = { data, expiresAt: Date.now() + ttlMs };
+        return data;
+      })
+      .finally(() => { inFlight = null; });
+  }
+  return inFlight;
+};
+
+const invalidateProblemsetCache = async (redis) => {
+  memo = { data: null, expiresAt: 0 };
+  if (redis) await redis.del(CF_CACHE_KEY);
 };
 
 /**
@@ -162,4 +193,4 @@ const filterAndPaginate = (problems, opts = {}) => {
   };
 };
 
-module.exports = { fetchAllProblems, filterAndPaginate, ratingToDifficulty };
+module.exports = { fetchAllProblems, filterAndPaginate, ratingToDifficulty, invalidateProblemsetCache, CF_CACHE_TTL_SECONDS };

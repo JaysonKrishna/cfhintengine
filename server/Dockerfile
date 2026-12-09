@@ -1,26 +1,20 @@
+# Build from the repository root:  docker build -f server/Dockerfile .
+# (the API needs ../judge/runner.js, which lives outside server/)
 FROM node:20-slim
 
-# Install system dependencies needed for Node packages (if any)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+# Docker CLI only (no daemon): the judge talks to the host daemon through the mounted socket
+COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
 
-# Set working directory
-WORKDIR /usr/src/app
+WORKDIR /usr/src/app/server
 
-# Copy dependency specifications and install production dependencies
-COPY package*.json ./
-RUN npm ci --only=production
+COPY server/package*.json ./
+RUN npm ci --omit=dev
 
-# Copy application source code
-COPY . .
+COPY server/ ./
+COPY judge/runner.js /usr/src/app/judge/runner.js
 
-# Expose Express server port
 EXPOSE 5050
-
-# Set environment variables defaults
 ENV NODE_ENV=production
 ENV PORT=5050
 
-# Run the server
 CMD ["node", "server.js"]

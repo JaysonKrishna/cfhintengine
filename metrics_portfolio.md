@@ -1,44 +1,55 @@
 # System Performance & Interview Metrics Portfolio
 ## CP Practice Platform with AI Hint Engine
 
-This document contains key system metrics, performance characteristics, and architectural constraints designed to be quoted in technical interviews or engineering portfolio reviews.
+Measured numbers you can quote, how each was measured, and the mechanism behind it.
+Measurements: Apple Silicon laptop, Docker via Colima, local MongoDB 7 + Redis 7, December 2026.
 
 ---
 
-## 1. Concurrency & Load Testing Performance
-* **Throughput**: **10.3 submissions/second** under heavy concurrent load.
-* **Stress Test Benchmarks**:
-  - **Concurrent Submissions**: 50 code runs triggered simultaneously.
-  - **Overall Completion Time**: **4.85 seconds** to process, compile, execute, grade, and record all 50 submissions.
-  - **Average Sub-process Latency**: **1.25 seconds** average sandbox execution time per Python/JavaScript process.
-* **Docker Clean-up Efficiency**: **100.0%**. Zero container leaks. All dynamically spawned containers (`cf_run_*`) are strictly cleaned up via process handlers and delayed teardown logic, even under extreme timeout/TLE scenarios.
+## 1. Concurrency & Load Testing
+* **Benchmark**: `server/load_test.js` fires **50 concurrent** Python "Two Sum" submissions through the API → BullMQ → Docker sandbox, then polls statuses every 250 ms.
+* **Wall time for all 50 (submit → graded → recorded)**: **2.66 s – 3.38 s** over three runs with `JUDGE_CONCURRENCY=4` (≈15–19 submissions/s).
+  - The earlier **4.85 s** figure came from a version of the script that polled only every 1.5 s, so it was rounded up to the polling grid. It is a valid upper bound; the 250 ms-poll number is the precise one.
+* **Verdicts**: 50/50 `AC`, 0 stuck in `PENDING`.
+* **Container cleanup**: **100%**. 0 leftover `cf_*` containers after every run (audited with `docker ps -a`), plus 0 leftover workspace directories.
 
 ---
 
-## 2. Sandbox Execution & Systems Constraints
-To guarantee host security and process isolation, every submission is containerized with the following parameters:
-* **Memory Limit (cgroups)**: Enforced at **256MB** (`--memory="256m"`). Submissions exceeding this footprint are immediately terminated with verdict `MLE` (Memory Limit Exceeded).
-* **CPU Reservation**: Limit set at **1.0 CPU** (`--cpus="1.0"`) to prevent single-thread execution loops from locking up host threads.
-* **Network Isolation**: Complete network sandbox (`--network none`). Prevents outbound network calls to block code from fetching external scripts or exfiltrating data.
-* **Filesystem Constraints**: Mounted as **read-only** (`--read-only`) except for a isolated **16MB writable tmpfs** mounted at `/tmp` (`--tmpfs /tmp:rw,size=16m`) to allow temporary scratch writes without writing to host disk.
-* **Privilege Level**: Executed as a non-privileged system user (`user`, UID `1000`), blocking root privilege escalations inside host namespaces.
-* **Wall-clock Timeout**: Strict wrapper timeout enforced at **5000ms** (default) to force-kill infinite loops with verdict `TLE` (Time Limit Exceeded).
+## 2. Sandbox Execution & Isolation (every compile and run container)
+| Control | Flag |
+| :--- | :--- |
+| RAM cap | `--memory 256m` **and** `--memory-swap 256m` (no swap escape) |
+| CPU cap | `--cpus 1.0` |
+| Network | `--network none` |
+| Filesystem | `--read-only` root FS; code mounted read-only; 16 MB `noexec` tmpfs at `/tmp` |
+| Privileges | `--user 1000:1000`, `--cap-drop ALL`, `--security-opt no-new-privileges` |
+| Process count | `--pids-limit 64` (fork-bomb protection) |
+| Output | stdout/stderr buffering capped at 8 MB |
+| Time | per-test wall-clock limit (problem `timeLimitMs`), 15 s compile timeout |
+
+Verified verdicts (`judge/runner.js`, one submission each): C++ AC, C++ CE, Python WA, `while True` → **TLE** at 2 s, 500 MB allocation → **MLE**, outbound HTTP → **RE** (name resolution fails, no network), write to `/etc` → **RE** (read-only FS), 200 child processes → **RE** (pids limit).
+
+Cleanup: `finally` block removes the job's containers and workspace; the worker also sweeps orphaned `cf_run_*` / `cf_compile_*` containers on startup and on SIGINT/SIGTERM.
 
 ---
 
-## 3. Database & Queueing Pipeline Architecture
-* **Queue Processor (BullMQ + Redis)**:
-  - Jobs are enqueued into a Redis-backed queue (`submissions`) to buffer load spikes.
-  - Workers run asynchronously with a configurable concurrency parameter (e.g. `concurrency: 2` per core).
-  - High availability: Supported by scaling PM2 Express/worker cluster instances (`exec_mode: 'cluster'`, `instances: 'max'`).
-* **Cache Latency Reduction**:
-  - Codeforces active problemset list is cached directly in Redis with a **5-minute Time-To-Live (TTL)**.
-  - Lazy-loading metadata pattern: Persists Codeforces problem descriptions into MongoDB upon the first user click, keeping indexing times under **150ms** for 10K+ problems.
+## 3. Queue & Process Architecture
+* **BullMQ on Redis** (`submissions` queue) buffers spikes; the API only enqueues.
+* **PM2**: `cf-hint-api` runs in cluster mode (one instance per core) and **does not** consume jobs; a single `cf-judge-worker` process owns the queue with `JUDGE_CONCURRENCY` slots. This keeps concurrent sandbox containers bounded (previously every API instance also ran a worker, so concurrency silently scaled with CPU count).
 
 ---
 
-## 4. AI Hint Engine Guardrails & Cooldowns
-* **Anti-Spam Cooldown**: A strict browser and database rate-limit lockout of **3 minutes (180 seconds)** is enforced between hint requests, promoting struggle-first learning and reducing API token costs.
-* **Response Guardrails**:
-  - **Zero Leakage**: Strict filtering guardrails run system validations to prevent LLM response leaks of code to users (Level 1, 2, and 3 hints strictly forbid raw code).
-  - **Diagnostic Parsing**: Level 3 checks parse user AST/syntactic issues and explain logical gaps conceptually (conceptual explanation vs code fixes).
+## 4. Codeforces Problemset Cache
+* **Size**: 11,565 problems (live `problemset.problems`, Dec 2026).
+* **Layers**: in-process memo → Redis (`cf:problemset:all`, **5-minute TTL**) → CF API; concurrent misses share one upstream request; a no-TTL stale copy is served if Codeforces is down.
+* **Latency of `GET /api/cf/problems` (filtered + paginated)**: ~**735 ms** cold (CF API fetch), **1.4–4 ms** once cached. Comfortably under the 150 ms target.
+
+---
+
+## 5. Hint Engine: Editorial Priority & Guardrails
+* **Editorial-first**: author "Hint N" spoilers are used verbatim for Levels 1–2; otherwise Gemini is grounded in the editorial; only when no usable editorial exists does Gemini generate hints alone. Each hint stores its `hintSource` (`editorial`, `editorial-grounded`, `llm`, `fallback`).
+* **Editorial retrieval**: official `blogEntry.view` / `recentActions` APIs (CF HTML pages refuse server-side requests). Verified live: auto-discovered the editorial for 2294B including both setter hints (~4.8 s first time, then cached); linking blog 82142 to 1397A works; a mismatched editorial is rejected (HTTP 422); a code-only editorial is detected (`no_prose`) and falls back to the LLM.
+* **No code from the editorial can leak**: `<pre>`/`<code>` blocks are stripped at parse time, before anything is stored or prompted.
+* **Guardrail passes**: (1) real-code regex on all levels, (2) no fenced code blocks in L1–3, (3) L1 may not name a technique (~50 algorithm/DS terms), (4) Gemini-as-judge on L1–3 with thinking disabled so the one-word verdict isn't truncated. Up to 3 generation attempts, each rejection logged to `GuardrailViolations` and fed back into the retry prompt.
+* **Unit tests**: 23 offline tests (`npm test`) covering parser, guardrail, and editorial-priority selection.
+* **Cooldown**: 180 s per user per problem via atomic Redis `SET NX EX`; released automatically if no hint was issued.

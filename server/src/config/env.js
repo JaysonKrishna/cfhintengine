@@ -11,6 +11,12 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(8),
   REDIS_URL: z.string().url(),
   GEMINI_API_KEY: z.string().min(1),
+  GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+  // Max sandboxed jobs per worker process (BullMQ concurrency). Total = this × worker processes.
+  JUDGE_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
+  // Run the BullMQ judge worker inside the API process (handy for dev). Under PM2 cluster mode
+  // set this to false and run worker.js as its own single process instead.
+  RUN_WORKER_IN_PROCESS: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
   JUDGE_TIMEOUT_MS: z.coerce.number().default(5000),
   JUDGE_MEMORY_LIMIT_MB: z.coerce.number().default(256),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development')

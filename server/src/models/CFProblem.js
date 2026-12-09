@@ -44,9 +44,29 @@ const cfProblemSchema = new mongoose.Schema({
     type: [{ input: String, output: String }],
     default: []
   },
+  // Editorial context for THIS problem only (code stripped). Never sent to the client.
   editorial: {
     type: String,
-    default: null  // null = not found / not yet fetched
+    default: null,  // null = not found / not yet fetched
+    select: false   // load explicitly with .select('+editorial +editorialHints')
+  },
+  editorialHints: {
+    type: [String],
+    default: [],    // author-written "Hint 1", "Hint 2", ... spoilers
+    select: false
+  },
+  editorialBlogId: {
+    type: Number,
+    default: null
+  },
+  editorialUrl: {
+    type: String,
+    default: null
+  },
+  editorialStatus: {
+    type: String,
+    enum: ['found', 'no_prose', 'not_found', 'error', null],
+    default: null  // null = never attempted
   },
   statementFetchedAt: {
     type: Date,

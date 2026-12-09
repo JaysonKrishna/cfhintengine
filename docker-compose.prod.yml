@@ -19,8 +19,8 @@ services:
 
   backend:
     build:
-      context: ./server
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: server/Dockerfile
     container_name: cf_backend_prod
     ports:
       - "5050:5050"
@@ -37,7 +37,7 @@ services:
       - REDIS_URL=redis://redis:6379
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - JWT_SECRET=${JWT_SECRET}
-      - HOST_JUDGE_TEMP_DIR=${HOST_JUDGE_TEMP_DIR:-/Users/jaysonkrishna/cf_hint_engine/judge/temp}
+      - HOST_JUDGE_TEMP_DIR=${HOST_JUDGE_TEMP_DIR:-${PWD}/judge/temp}
     depends_on:
       - mongo
       - redis

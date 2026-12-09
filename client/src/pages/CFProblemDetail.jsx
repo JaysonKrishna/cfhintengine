@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import CodeEditor from '../components/CodeEditor';
+import HintSourceBadge from '../components/HintSourceBadge';
 
 const difficultyClass = (d) => {
   const map = { Easy: 'easy', Medium: 'medium', Hard: 'hard', Unrated: 'unrated' };
@@ -175,7 +176,6 @@ export default function CFProblemDetail() {
           problem={problem}
           code={code}
           language={language}
-          token={token}
         />
       </div>
     </div>
@@ -183,13 +183,84 @@ export default function CFProblemDetail() {
 }
 
 // ---------------------------------------------------------------------------
+// Editorial status: hints come from the official editorial first, the AI otherwise
+// ---------------------------------------------------------------------------
+const EDITORIAL_COPY = {
+  found: { icon: '📘', text: 'Official editorial found: hints follow the setters\' intended solution.' },
+  no_prose: { icon: '🤖', text: 'The editorial has no readable tutorial for this problem, so the AI generates hints on its own.' },
+  not_found: { icon: '🤖', text: 'No editorial found yet, so the AI generates hints on its own.' },
+  error: { icon: '🤖', text: 'Could not load the editorial, so the AI generates hints on its own.' },
+  pending: { icon: '⏳', text: 'Looking for the official editorial…' }
+};
+
+function EditorialStatus({ contestId, index, info, onChange }) {
+  const [url, setUrl] = useState('');
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const status = info?.status || 'pending';
+  const copy = EDITORIAL_COPY[status] || EDITORIAL_COPY.pending;
+
+  const attach = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setErr('');
+    try {
+      const res = await api.post(`/cf/problems/${contestId}/${index}/editorial`, { url });
+      onChange(res.data.editorial);
+      setOpen(false);
+      setUrl('');
+    } catch (e2) {
+      setErr(e2.response?.data?.error || 'Could not attach editorial');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="hint-editorial-status" style={{ fontSize: 12, padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border)', marginBottom: 10 }}>
+      <div>
+        {copy.icon} {copy.text}
+        {status === 'found' && info?.authorHints > 0 && ` Includes ${info.authorHints} setter-written hint${info.authorHints > 1 ? 's' : ''}.`}
+        {info?.url && (
+          <> <a href={info.url} target="_blank" rel="noopener noreferrer">Source ↗</a></>
+        )}
+      </div>
+      {status !== 'found' && status !== 'pending' && !open && (
+        <button type="button" className="btn btn-secondary" style={{ marginTop: 6, padding: '2px 10px', fontSize: 12 }} onClick={() => setOpen(true)}>
+          Link the editorial
+        </button>
+      )}
+      {open && (
+        <form onSubmit={attach} style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+          <input
+            type="url"
+            required
+            placeholder="https://codeforces.com/blog/entry/…"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            style={{ flex: 1, minWidth: 0, fontSize: 12 }}
+          />
+          <button className="btn btn-primary" disabled={saving} style={{ padding: '2px 10px', fontSize: 12 }}>
+            {saving ? 'Checking…' : 'Use'}
+          </button>
+        </form>
+      )}
+      {err && <div className="hint-error" style={{ marginTop: 6 }}>{err}</div>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Inline CF hint panel
 // ---------------------------------------------------------------------------
-function CFHintPanel({ contestId, index, problem, code, language, token }) {
+function CFHintPanel({ contestId, index, problem, code, language }) {
   const [hints, setHints] = useState([]);
   const [loading, setLoading] = useState(true);
   const [requesting, setRequesting] = useState(false);
   const [err, setErr] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+  const [editorialInfo, setEditorialInfo] = useState(problem?.editorialInfo || null);
 
   const hintPath = `/cf/problems/${contestId}/${index}/hints`;
 
@@ -200,16 +271,35 @@ function CFHintPanel({ contestId, index, problem, code, language, token }) {
       .finally(() => setLoading(false));
   }, [hintPath]);
 
+  // Editorial discovery runs in the background after the first open; poll briefly for it.
+  const [polls, setPolls] = useState(0);
+  useEffect(() => {
+    if ((editorialInfo && editorialInfo.status !== 'pending') || polls >= 8) return undefined;
+    const t = setTimeout(() => {
+      setPolls((n) => n + 1);
+      api.get(`/cf/problems/${contestId}/${index}`)
+        .then((res) => setEditorialInfo(res.data.editorialInfo || { status: 'not_found' }))
+        .catch(() => setEditorialInfo({ status: 'error' }));
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [contestId, index, editorialInfo, polls]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return undefined;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
   const requestHint = async () => {
     setRequesting(true);
     setErr('');
     try {
-      const res = await api.post(
-        hintPath,
-        { code, language }
-      );
+      const res = await api.post(hintPath, { code, language });
       setHints(res.data.hints || []);
+      if (res.data.editorial) setEditorialInfo(res.data.editorial);
+      setCooldown(180);
     } catch (e) {
+      if (e.response?.status === 429) setCooldown(e.response.data?.retryAfterSeconds || 180);
       setErr(e.response?.data?.error || 'Failed to get hint');
     } finally {
       setRequesting(false);
@@ -222,9 +312,11 @@ function CFHintPanel({ contestId, index, problem, code, language, token }) {
   return (
     <div className="hint-panel" id="cf-hint-panel">
       <div className="hint-panel-header">
-        <span>💡 AI Hint Engine</span>
+        <span>💡 Hint Engine</span>
         <span className="hint-level-counter">{highestLevel}/4 unlocked</span>
       </div>
+
+      <EditorialStatus contestId={contestId} index={index} info={editorialInfo} onChange={setEditorialInfo} />
 
       {loading && <div style={{ color: 'var(--text-muted)', fontSize: 13, padding: 8 }}>Loading hints...</div>}
       {err && <div className="hint-error" id="cf-hint-error">{err}</div>}
@@ -232,10 +324,11 @@ function CFHintPanel({ contestId, index, problem, code, language, token }) {
       {/* Unlocked hints */}
       {hints.map((h) => (
         <div key={h._id} className={`hint-card hint-level-${h.hintLevel}`} id={`cf-hint-${h.hintLevel}`}>
-          <div className="hint-card-header">
-            Level {h.hintLevel}: {levelNames[h.hintLevel - 1]}
+          <div className="hint-card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span>Level {h.hintLevel}: {levelNames[h.hintLevel - 1]}</span>
+            <HintSourceBadge source={h.hintSource} />
           </div>
-          <p className="hint-card-text">{h.hintText}</p>
+          <p className="hint-card-text" style={{ whiteSpace: 'pre-wrap' }}>{h.hintText}</p>
         </div>
       ))}
 
@@ -243,7 +336,9 @@ function CFHintPanel({ contestId, index, problem, code, language, token }) {
       {!loading && [1, 2, 3, 4].filter((l) => l > highestLevel).map((l) => (
         <div key={l} className="hint-card hint-locked" id={`cf-hint-lock-${l}`}>
           <div className="hint-card-header">🔒 Level {l}: {levelNames[l - 1]}</div>
-          <p className="hint-card-text hint-locked-text">Unlock to reveal this hint.</p>
+          <p className="hint-card-text hint-locked-text">
+            {l >= 3 ? 'Unlock to reveal this hint (uses your current code).' : 'Unlock to reveal this hint.'}
+          </p>
         </div>
       ))}
 
@@ -252,9 +347,13 @@ function CFHintPanel({ contestId, index, problem, code, language, token }) {
           className="btn btn-hint"
           id="cf-request-hint-btn"
           onClick={requestHint}
-          disabled={requesting}
+          disabled={requesting || cooldown > 0}
         >
-          {requesting ? 'Generating hint...' : `Unlock Level ${highestLevel + 1} Hint`}
+          {requesting
+            ? 'Generating hint...'
+            : cooldown > 0
+              ? `Next hint in ${cooldown}s`
+              : `Unlock Level ${highestLevel + 1} Hint`}
         </button>
       )}
 

@@ -1,9 +1,58 @@
 const fs = require('fs/promises');
 const path = require('path');
-const { spawn, execSync, exec } = require('child_process');
+const crypto = require('crypto');
+const { spawn, execFile } = require('child_process');
 
-// Helper to generate unique folder suffix
-const getUniqueId = () => Math.random().toString(36).substring(2, 15);
+// Unique, unguessable suffix for workspace dirs and container names
+const getUniqueId = () => crypto.randomBytes(8).toString('hex');
+
+const SANDBOX_MEMORY = '256m';
+const SANDBOX_CPUS = '1.0';
+const SANDBOX_UID = '1000:1000';        // non-root "user" baked into every judge image
+const COMPILE_TIMEOUT_MS = 15000;
+const MAX_OUTPUT_BYTES = 8 * 1024 * 1024; // stop buffering runaway stdout (output-limit DoS)
+const CONTAINER_PREFIXES = ['cf_run_', 'cf_compile_'];
+
+// Flags shared by every sandbox container (compile + run)
+const hardeningFlags = ({ tmpfs = '/tmp:rw,size=16m,noexec,nosuid' } = {}) => [
+  '--network', 'none',                  // no network at all
+  '--memory', SANDBOX_MEMORY,           // 256 MB RAM cgroup cap...
+  '--memory-swap', SANDBOX_MEMORY,      // ...and no swap on top of it
+  '--cpus', SANDBOX_CPUS,               // 1.0 CPU
+  '--pids-limit', '64',                 // fork-bomb protection
+  '--user', SANDBOX_UID,                // never root
+  '--cap-drop', 'ALL',
+  '--security-opt', 'no-new-privileges',
+  '--read-only',                        // read-only root filesystem
+  '--tmpfs', tmpfs
+];
+
+/** Run `docker <args>` without a shell; resolves with { code, stdout, stderr }. */
+const docker = (args, timeoutMs = 15000) => new Promise((resolve) => {
+  execFile('docker', args, { timeout: timeoutMs }, (err, stdout, stderr) => {
+    resolve({ code: err ? (err.code ?? 1) : 0, stdout: stdout || '', stderr: stderr || '' });
+  });
+});
+
+const removeContainers = async (names) => {
+  if (!names.length) return;
+  await docker(['rm', '-f', ...names]);
+};
+
+/**
+ * Remove any sandbox containers left behind by a crashed/killed worker.
+ * @returns {Promise<number>} number of containers removed
+ */
+const cleanupOrphans = async () => {
+  const names = [];
+  for (const prefix of CONTAINER_PREFIXES) {
+    const { code, stdout } = await docker(['ps', '-aq', '--filter', `name=${prefix}`]);
+    if (code === 0) names.push(...stdout.split('\n').map((s) => s.trim()).filter(Boolean));
+  }
+  const unique = [...new Set(names)];
+  await removeContainers(unique);
+  return unique.length;
+};
 
 const NETWORK_ERROR_PATTERNS = [
   /temporary failure in name resolution/i,
@@ -31,11 +80,7 @@ const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, hos
       'run',
       '-i',
       '--name', containerName,
-      '--network', 'none',
-      '--memory', '256m', // enforce 256m cgroup limit
-      '--cpus', '1.0',    // enforce cpu limit
-      '--read-only',
-      '--tmpfs', '/tmp:rw,size=16m', // mount writable tmpfs on /tmp
+      ...hardeningFlags(),
       '-v', `${hostTempDir}:/app:ro`,     // mount workspace as read-only
       imageName,
       ...cmdArgs
@@ -51,18 +96,12 @@ const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, hos
     const timeout = setTimeout(() => {
       killedByTimeout = true;
       try {
-        // Force kill the container using docker command
-        execSync(`docker kill ${containerName} 2>/dev/null || true`);
-      } catch (e) {}
-      
-      try {
         child.kill('SIGKILL');
       } catch (e) {}
-
-      // Wait a short duration to let daemon release locks and child exit
-      setTimeout(() => {
+      // Kill the container itself (killing the docker CLI client alone leaves it running)
+      docker(['kill', containerName]).finally(() => {
         resolve({ status: 'TLE', stdout, stderr, runtimeMs: timeLimitMs });
-      }, 500);
+      });
     }, timeLimitMs);
 
     // Pipe input to container's stdin
@@ -72,12 +111,15 @@ const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, hos
     child.stdin.end();
 
     child.stdout.on('data', (data) => {
-      stdout += data.toString();
+      if (stdout.length < MAX_OUTPUT_BYTES) stdout += data.toString();
     });
 
     child.stderr.on('data', (data) => {
-      stderr += data.toString();
+      if (stderr.length < MAX_OUTPUT_BYTES) stderr += data.toString();
     });
+
+    // A solution that exits without reading stdin closes the pipe early; ignore EPIPE
+    child.stdin.on('error', () => {});
 
     child.on('error', (err) => {
       clearTimeout(timeout);
@@ -92,7 +134,8 @@ const runContainer = (containerName, imageName, cmdArgs, input, timeLimitMs, hos
       const runtimeMs = Math.round((diff[0] * 1000) + (diff[1] / 1000000));
 
       // Inspect container to check if it was OOM-killed (MLE)
-      exec(`docker inspect --format='{{.State.OOMKilled}} {{.State.ExitCode}}' ${containerName}`, (inspectErr, inspectStdout) => {
+      docker(['inspect', '--format', '{{.State.OOMKilled}} {{.State.ExitCode}}', containerName]).then(({ code: inspectCode, stdout: inspectStdout }) => {
+        const inspectErr = inspectCode !== 0;
         let isOom = false;
         let exitCode = code;
 
@@ -138,6 +181,8 @@ const execute = async (code, language, testCases, constraints) => {
     : tempDir;
   
   await fs.mkdir(tempDir, { recursive: true });
+  // The sandbox runs as uid 1000; let it write the compiled binary into this private run dir.
+  await fs.chmod(tempDir, 0o777);
 
   const containersCreated = [];
   let sourceFile = '';
@@ -160,18 +205,25 @@ const execute = async (code, language, testCases, constraints) => {
           'run',
           '--rm', // compilation container can be rm on complete
           '--name', compileContainer,
-          '--network', 'none',
-          '--memory', '256m',
-          '--cpus', '1.0',
-          '-v', `${hostTempDir}:/app`,
+          ...hardeningFlags({ tmpfs: '/tmp:rw,size=128m,exec' }), // g++ needs scratch space
+          '-v', `${hostTempDir}:/app`,         // only the run dir is writable (for the binary)
           imageName,
-          'g++', '-O3', '-std=c++17', '/app/solution.cpp', '-o', '/app/solution.out'
+          'g++', '-O2', '-std=c++17', '/app/solution.cpp', '-o', '/app/solution.out'
         ]);
 
         let stderr = '';
-        compiler.stderr.on('data', (data) => { stderr += data.toString(); });
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          docker(['kill', compileContainer]);
+          compiler.kill('SIGKILL');
+        }, COMPILE_TIMEOUT_MS);
+
+        compiler.stderr.on('data', (data) => { if (stderr.length < 64 * 1024) stderr += data.toString(); });
+        compiler.on('error', (err) => { clearTimeout(timer); resolve({ ok: false, stderr: err.message }); });
         compiler.on('close', (code) => {
-          resolve({ ok: code === 0, stderr });
+          clearTimeout(timer);
+          resolve({ ok: code === 0 && !timedOut, stderr: timedOut ? 'Compilation timed out' : stderr });
         });
       });
 
@@ -255,14 +307,10 @@ const execute = async (code, language, testCases, constraints) => {
     };
 
   } finally {
-    // Wait a brief moment to ensure all container processes have stopped and released locks
-    await new Promise(r => setTimeout(r, 500));
-    // Teardown: cleanup all containers and temporary directories
-    for (const container of containersCreated) {
-      try {
-        execSync(`docker rm -f ${container} 2>/dev/null || true`);
-      } catch (e) {}
-    }
+    // Teardown: always remove every container and the workspace, even on TLE/MLE/crash
+    try {
+      await removeContainers(containersCreated);
+    } catch (e) {}
 
     try {
       await fs.rm(tempDir, { recursive: true, force: true });
@@ -270,4 +318,4 @@ const execute = async (code, language, testCases, constraints) => {
   }
 };
 
-module.exports = { execute };
+module.exports = { execute, cleanupOrphans, hardeningFlags };
